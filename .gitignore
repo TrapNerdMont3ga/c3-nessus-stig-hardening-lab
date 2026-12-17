@@ -1,0 +1,13 @@
+# Rehearsal output stays local and is never published
+_rehearsal/
+
+# Raw, unsanitized scan output
+*.raw.*
+
+# macOS and Python noise
+.DS_Store
+__pycache__/
+*.pyc
+
+# Remediation backups, if ever created inside the repo
+*.bak

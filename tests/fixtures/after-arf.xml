@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC TEST FIXTURE. Not a real scan. Identifying values below are fake and exist only to test redaction. -->
+<arf:asset-report-collection xmlns:arf="http://scap.nist.gov/schema/asset-reporting-format/1.1" xmlns="http://checklists.nist.gov/xccdf/1.2" xmlns:ai="http://scap.nist.gov/schema/asset-identification/1.1">
+  <arf:assets>
+    <arf:asset id="asset0">
+      <ai:computing-device>
+        <ai:fqdn>labvm-testuser.local</ai:fqdn>
+        <ai:connections>
+          <ai:connection>
+            <ai:ip-address><ai:ip-v4>192.168.64.23</ai:ip-v4></ai:ip-address>
+            <ai:mac-address>52:54:00:AB:CD:EF</ai:mac-address>
+          </ai:connection>
+        </ai:connections>
+      </ai:computing-device>
+    </arf:asset>
+  </arf:assets>
+  <arf:reports>
+    <arf:report id="xccdf1">
+      <arf:content>
+  <Benchmark id="xccdf_org.ssgproject.content_benchmark_UBUNTU2204" style="SCAP_1.2">
+    <title>DRAFT - Guide to the Secure Configuration of Ubuntu 22.04 LTS (synthetic fixture)</title>
+    <version>0.1.74</version>
+    <Group id="xccdf_org.ssgproject.content_group_fixture">
+      <title>Fixture rules</title>
+      <Rule id="xccdf_org.ssgproject.content_rule_accounts_maximum_age_login_defs" severity="medium" selected="true">
+        <title>Set Password Maximum Age</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r4.pdf">IA-5(1)</reference>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-411015</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-000199</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_accounts_password_minlen_login_defs" severity="medium" selected="true">
+        <title>Set Password Minimum Length in login.defs</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r4.pdf">IA-5(1)</reference>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-412020</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-000205</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_sshd_disable_root_login" severity="medium" selected="true">
+        <title>Disable SSH Root Login</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r4.pdf">AC-17(2), IA-2</reference>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-255010</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-000770</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_sshd_disable_empty_passwords" severity="high" selected="true">
+        <title>Disable SSH Access via Empty Passwords</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r4.pdf">IA-5</reference>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-255040</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-000366</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_file_permissions_etc_shadow" severity="medium" selected="true">
+        <title>Verify Permissions on /etc/shadow</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-232045</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-001493</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_sysctl_fs_suid_dumpable" severity="medium" selected="true">
+        <title>Disable Core Dumps for SUID programs (fs.suid_dumpable)</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r4.pdf">SI-11</reference>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-213010</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-001314</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_sysctl_net_ipv4_conf_all_accept_redirects" severity="medium" selected="true">
+        <title>Disable Kernel Parameter for Accepting ICMP Redirects on All Interfaces</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-253010</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-001247</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_accounts_umask_etc_login_defs" severity="medium" selected="true">
+        <title>Set Default umask in /etc/login.defs</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-412025</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-000366</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_package_audit_installed" severity="medium" selected="true">
+        <title>Install auditd Package</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r4.pdf">AU-2</reference>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-653010</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-000130</ident>
+      </Rule>
+      <Rule id="xccdf_org.ssgproject.content_rule_accounts_tmout" severity="medium" selected="true">
+        <title>Set Interactive Session Timeout</title>
+        <description>Synthetic fixture rule for pipeline tests. Checked from home directory /home/testuser.</description>
+        <reference href="https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r4.pdf">AC-11, AC-12</reference>
+        <reference href="https://public.cyber.mil/stigs/">UBTU-22-412035</reference>
+        <ident system="https://public.cyber.mil/stigs/cci/">CCI-000057</ident>
+      </Rule>
+    </Group>
+    <TestResult id="xccdf_org.open-scap_testresult_fixture" start-time="2026-12-17T11:00:00" end-time="2026-12-17T11:00:00" test-system="cpe:/a:redhat:openscap:1.3.7">
+      <benchmark href="ssg-ubuntu2204-ds.xml"/>
+      <title>OSCAP Scan Result</title>
+      <target>labvm-testuser</target>
+      <target-facts>
+        <fact name="urn:scap:fact:asset:identifier:host_name" type="string">labvm-testuser</fact>
+        <fact name="urn:scap:fact:asset:identifier:ipv4" type="string">192.168.64.23</fact>
+        <fact name="urn:scap:fact:asset:identifier:mac" type="string">52:54:00:ab:cd:ef</fact>
+      </target-facts>
+      <profile idref="xccdf_org.ssgproject.content_profile_stig"/>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_accounts_maximum_age_login_defs" severity="medium" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_accounts_password_minlen_login_defs" severity="medium" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_sshd_disable_root_login" severity="medium" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_sshd_disable_empty_passwords" severity="high" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_file_permissions_etc_shadow" severity="medium" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_sysctl_fs_suid_dumpable" severity="medium" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_sysctl_net_ipv4_conf_all_accept_redirects" severity="medium" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_accounts_umask_etc_login_defs" severity="medium" time="2026-12-17T11:00:00">
+        <result>pass</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_package_audit_installed" severity="medium" time="2026-12-17T11:00:00">
+        <result>fail</result>
+      </rule-result>
+      <rule-result idref="xccdf_org.ssgproject.content_rule_accounts_tmout" severity="medium" time="2026-12-17T11:00:00">
+        <result>fail</result>
+      </rule-result>
+      <score system="urn:xccdf:scoring:default" maximum="100">80.0</score>
+    </TestResult>
+  </Benchmark>
+      </arf:content>
+    </arf:report>
+  </arf:reports>
+</arf:asset-report-collection>
