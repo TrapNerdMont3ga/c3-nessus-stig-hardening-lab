@@ -1,0 +1,61 @@
+# C3 Session Log
+
+Public-safe log. No IPs, usernames, hostnames, or raw scan files.
+Raw files stay in `~/c3-raw/` on the VM and out of git.
+
+## System Boundary
+- In scope: one lab VM (hostname redacted), Ubuntu Server 24.04.5 LTS (arm64), running in UTM (QEMU 10.0) on a personal Mac.
+- Network: UTM Shared Network (NAT), private lab subnet only. No production systems, no client data.
+- Out of scope: the host Mac itself, any other device or network.
+
+## Session 1 - 2026-12-18 (ET)
+
+### Build
+| Step | Result |
+|---|---|
+| Create VM (2 CPU, 4 GB RAM, ~25 GB disk) | Done |
+| Install Ubuntu Server 24.04.5 LTS arm64 with OpenSSH | Done |
+| Snapshot `clean-install` | Done, 1:56 PM ET |
+| Copy repo to VM over scp, work over ssh from Mac Terminal | Done |
+| Install `openscap-scanner` 1.3.9, `ssg-debderived` 0.1.71 | Done |
+
+### Issues found and fixed
+| Issue | Cause | Fix |
+|---|---|---|
+| Installer would not boot | Bad / wrong-version ISO files | Re-downloaded official 24.04.5 live-server arm64 ISO |
+| No display output | Display device missing / not active | Added display device (virtio-gpu) |
+| No `ssg-ubuntu2404-ds.xml` in apt content | Ubuntu's `ssg-debderived` 0.1.71 only ships up to 22.04 content; scan script would have silently fallen back to 22.04 rules | Installed `ssg-ubuntu2404-ds.xml` from ComplianceAsCode v0.1.83 (released 2026-11-27), SHA-512 verified, into `/usr/local/share/xml/scap/ssg/content/` |
+| `run_scan.sh` picked profile `..._stig:Canonical` | oscap 1.3.9 prints profiles as `id:title` | Line 74 now uses `cut -d: -f1` (commit `ea86136`) |
+
+### Baseline scan (before)
+- Benchmark: Canonical Ubuntu 24.04 LTS STIG V1R6 (`xccdf_org.ssgproject.content_profile_stig`)
+- Content: ComplianceAsCode 0.1.83 (metadata line `ssg_package` shows the apt 0.1.71 package and should be ignored)
+- Scanner: OpenSCAP 1.3.9
+- Scan time: 2026-12-18 19:22:40 UTC (2:22 PM ET)
+
+| Result | Count |
+|---|---|
+| pass | 56 |
+| fail | 65 |
+| error | 0 |
+| unknown | 0 |
+| notapplicable | 115 |
+| notchecked | 4 |
+
+Pass rate on applicable, checked rules: 56 / 121 = 46.3%.
+
+- Snapshot `baseline-scanned` taken 2:30 PM ET.
+
+### Decisions
+- Elon (technical PM) approved 5 safe, reversible fixes for round 1, expected to close 14 of 65 fails:
+  password aging (IA-5(1)), UMASK 077 (CM-6, AC-6), SSH drop-in settings (AC-12, AC-17, CM-7, SC-10),
+  kernel sysctls (SC-5, SI-11, SI-16), USB storage disabled (CM-7, MP-7).
+- Deferred to POA&M with reasons: FIPS (needs Ubuntu Pro), smart card/MFA (needs CAC), faillock/PAM,
+  GRUB password, ufw, SSH ciphers/MACs/KEX (lockout risk), auditd and AIDE (next round), chrony
+  (service swap), banners (need approved text).
+
+### Next session
+1. Wait for Elon's updated remediation script.
+2. Dry run, then `--apply` (snapshot first).
+3. Rescan into `~/c3-raw/after`, compare, sanitize, update POA&M.
+4. Review everything before any push.
