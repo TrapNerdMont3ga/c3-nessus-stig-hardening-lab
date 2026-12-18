@@ -71,7 +71,7 @@ if [[ -z "$DS" ]]; then
 fi
 
 # ---- 3. Pick the profile ----------------------------------------------------
-PROFILES=$(oscap info --profiles "$DS" 2>/dev/null | awk '{print $1}')
+PROFILES=$(oscap info --profiles "$DS" 2>/dev/null | cut -d: -f1)
 PROFILE=""
 if grep -qx "$WANT_PROFILE" <<<"$PROFILES"; then
   PROFILE="$WANT_PROFILE"
