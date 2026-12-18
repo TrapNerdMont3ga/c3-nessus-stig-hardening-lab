@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# apply_safe_stig_fixes.sh - five safe, reversible Linux DISA STIG hardening fixes.
+# apply_safe_stig_fixes.sh - five safe, reversible Ubuntu DISA STIG hardening fixes
+# (chosen from the 2026-12-18 Ubuntu 24.04 STIG V1R6 baseline).
 #
 # Usage:
 #   sudo ./remediation/apply_safe_stig_fixes.sh              # dry run (DEFAULT): shows what would change
@@ -9,24 +10,45 @@
 #   ./remediation/apply_safe_stig_fixes.sh --list            # list the five fixes
 #
 # The five fixes:
-#   1. Password aging in /etc/login.defs: PASS_MAX_DAYS 60, PASS_MIN_DAYS 1, PASS_MIN_LEN 15
-#   2. SSH hardening drop-in /etc/ssh/sshd_config.d/99-stig-hardening.conf:
-#      PermitEmptyPasswords no, PermitRootLogin no, ClientAliveInterval 600,
-#      ClientAliveCountMax 0, X11Forwarding no, MaxAuthTries 4
-#   3. File permissions: /etc/passwd 0644 root:root, /etc/group 0644 root:root,
-#      /etc/shadow 0640 root:shadow, /etc/gshadow 0640 root:shadow
-#   4. Default umask in /etc/login.defs: UMASK 027
-#   5. Kernel hardening drop-in /etc/sysctl.d/99-stig-hardening.conf:
-#      fs.suid_dumpable = 0, net.ipv4.conf.all.accept_redirects = 0,
-#      net.ipv4.conf.default.accept_redirects = 0
+#   1. Password aging in /etc/login.defs: PASS_MAX_DAYS 60, PASS_MIN_DAYS 1
+#      (PASS_MIN_LEN is left as it is.)
+#      Rules: accounts_maximum_age_login_defs, accounts_minimum_age_login_defs. NIST IA-5(1).
+#   2. Default umask in /etc/login.defs: UMASK 077
+#      Rule: accounts_umask_etc_login_defs. NIST CM-6, AC-6.
+#   3. SSH hardening drop-in /etc/ssh/sshd_config.d/00-stig-hardening.conf:
+#      ClientAliveInterval 600, ClientAliveCountMax 1, PermitEmptyPasswords no,
+#      X11Forwarding no, X11UseLocalhost yes, PermitUserEnvironment no,
+#      PubkeyAuthentication yes, PermitRootLogin no, MaxAuthTries 4
+#      Rules: sshd_set_idle_timeout, sshd_set_keepalive, sshd_disable_empty_passwords,
+#      sshd_disable_x11_forwarding, sshd_x11_use_localhost, sshd_do_not_permit_user_env,
+#      sshd_enable_pubkey_auth. NIST AC-12, AC-17, CM-7, SC-10.
+#      Why "00-": sshd uses the FIRST value it reads for each keyword, and Ubuntu's
+#      sshd_config starts with "Include /etc/ssh/sshd_config.d/*.conf", which is read in
+#      lexical order. "00-" sorts before "50-cloud-init.conf" and before the "99-" name
+#      used in the Phase 1 draft, so these values win over later drop-ins. The script
+#      lists the other drop-ins and warns if one sorts before ours, or if the main file
+#      sets one of these keys before the Include line.
+#   4. Kernel hardening drop-in /etc/sysctl.d/99-stig-hardening.conf:
+#      net.ipv4.tcp_syncookies = 1, kernel.dmesg_restrict = 1, kernel.randomize_va_space = 2
+#      Rules: sysctl_net_ipv4_tcp_syncookies, sysctl_kernel_dmesg_restrict,
+#      sysctl_kernel_randomize_va_space. NIST SC-5, SI-11, SI-16.
+#   5. Disable the USB storage driver: /etc/modprobe.d/usb-storage.conf gets
+#      "install usb-storage /bin/false" and "blacklist usb-storage"
+#      Rule: kernel_module_usb-storage_disabled. NIST CM-7, MP-7.
+#      (Applies to module loads after this; a reboot guarantees it.)
+#
+# Expected effect: 14 rules move from fail to pass.
+# Dropped from the Phase 1 draft: the /etc/passwd, /etc/group, /etc/shadow, /etc/gshadow
+# permissions fix (already passing in the baseline).
 #
 # Lockout safety:
 #   - Nothing here disables password login, public-key login, sudo, or the console.
 #   - PermitRootLogin no only blocks direct ROOT login. Log in as your normal user, then sudo.
 #   - SSH changes go in a drop-in file. sshd is checked with "sshd -t" BEFORE reload;
-#     if the check fails, the drop-in is rolled back automatically.
+#     if the check fails, the drop-in change is rolled back automatically.
 #   - sshd is reloaded (not restarted), so existing sessions stay open.
 #   - Every edited file is copied to a timestamped backup dir first.
+#   - Re-running is safe: settings that are already correct are left alone.
 #
 # Backup location: /var/backups/c3-stig/<YYYYmmdd-HHMMSS>/
 # Overrides for testing only: C3_ROOT=/some/dir (pretend /some/dir is /), C3_BACKUP_BASE=...
@@ -39,22 +61,39 @@ MODE="dry-run"
 ROLLBACK_DIR=""
 
 LOGIN_DEFS="${ROOT}/etc/login.defs"
-SSH_DROPIN="${ROOT}/etc/ssh/sshd_config.d/99-stig-hardening.conf"
+SSH_DIR="${ROOT}/etc/ssh/sshd_config.d"
+SSH_DROPIN_NAME="00-stig-hardening.conf"
+SSH_DROPIN="${SSH_DIR}/${SSH_DROPIN_NAME}"
+OLD_SSH_DROPIN="${SSH_DIR}/99-stig-hardening.conf"   # name used by the Phase 1 draft
 SSHD_MAIN="${ROOT}/etc/ssh/sshd_config"
 SYSCTL_DROPIN="${ROOT}/etc/sysctl.d/99-stig-hardening.conf"
+MODPROBE_CONF="${ROOT}/etc/modprobe.d/usb-storage.conf"
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
+SSH_KEYS=(ClientAliveInterval ClientAliveCountMax PermitEmptyPasswords X11Forwarding
+          X11UseLocalhost PermitUserEnvironment PubkeyAuthentication PermitRootLogin MaxAuthTries)
+SYSCTL_KEYS=(net.ipv4.tcp_syncookies kernel.dmesg_restrict kernel.randomize_va_space)
+
+usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; }
 
 list_fixes() {
   cat <<'EOF'
-1. Password aging (/etc/login.defs): PASS_MAX_DAYS 60, PASS_MIN_DAYS 1, PASS_MIN_LEN 15
-2. SSH hardening (/etc/ssh/sshd_config.d/99-stig-hardening.conf): PermitEmptyPasswords no,
-   PermitRootLogin no, ClientAliveInterval 600, ClientAliveCountMax 0, X11Forwarding no, MaxAuthTries 4
-3. Permissions: /etc/passwd 0644 root:root, /etc/group 0644 root:root,
-   /etc/shadow 0640 root:shadow, /etc/gshadow 0640 root:shadow
-4. Default umask (/etc/login.defs): UMASK 027
-5. Kernel (/etc/sysctl.d/99-stig-hardening.conf): fs.suid_dumpable=0,
-   net.ipv4.conf.all.accept_redirects=0, net.ipv4.conf.default.accept_redirects=0
+1. Password aging (/etc/login.defs): PASS_MAX_DAYS 60, PASS_MIN_DAYS 1
+   Rules: accounts_maximum_age_login_defs, accounts_minimum_age_login_defs. NIST IA-5(1)
+2. Default umask (/etc/login.defs): UMASK 077
+   Rule: accounts_umask_etc_login_defs. NIST CM-6, AC-6
+3. SSH hardening (/etc/ssh/sshd_config.d/00-stig-hardening.conf): ClientAliveInterval 600,
+   ClientAliveCountMax 1, PermitEmptyPasswords no, X11Forwarding no, X11UseLocalhost yes,
+   PermitUserEnvironment no, PubkeyAuthentication yes, PermitRootLogin no, MaxAuthTries 4
+   Rules: sshd_set_idle_timeout, sshd_set_keepalive, sshd_disable_empty_passwords,
+   sshd_disable_x11_forwarding, sshd_x11_use_localhost, sshd_do_not_permit_user_env,
+   sshd_enable_pubkey_auth. NIST AC-12, AC-17, CM-7, SC-10
+4. Kernel (/etc/sysctl.d/99-stig-hardening.conf): net.ipv4.tcp_syncookies=1,
+   kernel.dmesg_restrict=1, kernel.randomize_va_space=2
+   Rules: sysctl_net_ipv4_tcp_syncookies, sysctl_kernel_dmesg_restrict,
+   sysctl_kernel_randomize_va_space. NIST SC-5, SI-11, SI-16
+5. USB storage (/etc/modprobe.d/usb-storage.conf): install usb-storage /bin/false;
+   blacklist usb-storage
+   Rule: kernel_module_usb-storage_disabled. NIST CM-7, MP-7
 EOF
 }
 
@@ -71,7 +110,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ $EUID -ne 0 && -z "$ROOT" ]]; then
-  echo "Please run with sudo (reading /etc/shadow permissions and editing system files needs root)." >&2
+  echo "Please run with sudo (editing system files under /etc needs root)." >&2
   exit 1
 fi
 
@@ -80,28 +119,53 @@ BACKUP_DIR="${BACKUP_BASE}/${TS}"
 # never reuse an existing backup dir (two runs in the same second)
 n=1; while [[ -e "$BACKUP_DIR" ]]; do BACKUP_DIR="${BACKUP_BASE}/${TS}-$n"; n=$((n+1)); done
 CHANGES=0
+BACKED_UP=0
 
 say()   { printf '%s\n' "$*"; }
 plan()  { CHANGES=$((CHANGES+1)); printf '  [WOULD CHANGE] %s\n' "$*"; }
 ok()    { printf '  [OK] %s\n' "$*"; }
 done_() { CHANGES=$((CHANGES+1)); printf '  [CHANGED] %s\n' "$*"; }
 warn()  { printf '  [WARN] %s\n' "$*"; }
+info()  { printf '  [INFO] %s\n' "$*"; }
 
-flat() { echo "${1#${ROOT}}" | sed 's#^/##; s#/#__#g'; }
+flat() { echo "${1#"${ROOT}"}" | sed 's#^/##; s#/#__#g'; }
 
 # Backup a file (or record that it did not exist) before editing.
 backup_file() {
   local f="$1"
   mkdir -p "$BACKUP_DIR"
+  BACKED_UP=1
   if [[ -e "$f" ]]; then
     cp -a "$f" "$BACKUP_DIR/$(flat "$f")"
-    printf 'present %s\n' "${f#${ROOT}}" >> "$BACKUP_DIR/MANIFEST.txt"
+    printf 'present %s\n' "${f#"${ROOT}"}" >> "$BACKUP_DIR/MANIFEST.txt"
   else
-    printf 'absent %s\n' "${f#${ROOT}}" >> "$BACKUP_DIR/MANIFEST.txt"
+    printf 'absent %s\n' "${f#"${ROOT}"}" >> "$BACKUP_DIR/MANIFEST.txt"
   fi
 }
 
-# ---------- login.defs helpers (fixes 1 and 4) ----------
+# Record a runtime sysctl value so --rollback can put it back.
+record_sysctl_runtime() {
+  local k="$1" v
+  [[ -z "$ROOT" ]] && command -v sysctl >/dev/null 2>&1 || return 0
+  v="$(sysctl -n "$k" 2>/dev/null)" || return 0
+  mkdir -p "$BACKUP_DIR"
+  printf 'sysctl %s %s\n' "$k" "$v" >> "$BACKUP_DIR/MANIFEST.txt"
+}
+
+# Restore one path from the current BACKUP_DIR according to MANIFEST.txt.
+restore_one() {
+  local f="$1" state path
+  [[ -f "$BACKUP_DIR/MANIFEST.txt" ]] || return 0
+  while read -r state path _; do
+    [[ "${ROOT}${path}" == "$f" ]] || continue
+    case "$state" in
+      present) cp -a "$BACKUP_DIR/$(flat "$f")" "$f" ;;
+      absent)  rm -f "$f" ;;
+    esac
+  done < "$BACKUP_DIR/MANIFEST.txt"
+}
+
+# ---------- login.defs helpers (fixes 1 and 2) ----------
 login_defs_get() {
   local key="$1"
   [[ -f "$LOGIN_DEFS" ]] || return 0
@@ -119,9 +183,9 @@ login_defs_set() {
 
 fix_login_defs() {
   say ""
-  say "Fixes 1 + 4: password aging and default umask in /etc/login.defs"
+  say "Fixes 1 + 2: password aging and default umask in /etc/login.defs"
   if [[ ! -f "$LOGIN_DEFS" ]]; then warn "$LOGIN_DEFS not found; skipping."; return; fi
-  local -a want=( "PASS_MAX_DAYS=60" "PASS_MIN_DAYS=1" "PASS_MIN_LEN=15" "UMASK=027" )
+  local -a want=( "PASS_MAX_DAYS=60" "PASS_MIN_DAYS=1" "UMASK=077" )
   local -a todo=()
   local kv key val cur
   for kv in "${want[@]}"; do
@@ -134,6 +198,8 @@ fix_login_defs() {
       if [[ "$MODE" == "dry-run" ]]; then plan "$key: '${cur:-<unset>}' -> '$val'"; fi
     fi
   done
+  cur="$(login_defs_get PASS_MIN_LEN)"
+  info "PASS_MIN_LEN is '${cur:-<unset>}' and is left unchanged"
   [[ ${#todo[@]} -eq 0 ]] && return
   if [[ "$MODE" == "apply" ]]; then
     backup_file "$LOGIN_DEFS"
@@ -143,109 +209,133 @@ fix_login_defs() {
       done_ "$key: '${cur:-<unset>}' -> '$val'"
     done
   fi
+  return 0
 }
 
-# ---------- fix 2: SSH drop-in ----------
+# ---------- fix 3: SSH drop-in ----------
 ssh_dropin_content() {
   cat <<'EOF'
 # Managed by c3-nessus-stig-hardening-lab: remediation/apply_safe_stig_fixes.sh
-# DISA STIG-aligned SSH hardening. Remove this file and reload ssh to undo.
-PermitEmptyPasswords no
-PermitRootLogin no
+# DISA STIG-aligned SSH hardening. Named 00-* so it is read BEFORE other drop-ins
+# such as 50-cloud-init.conf (sshd uses the first value it finds for each keyword).
+# Remove this file and reload ssh to undo.
 ClientAliveInterval 600
-ClientAliveCountMax 0
+ClientAliveCountMax 1
+PermitEmptyPasswords no
 X11Forwarding no
+X11UseLocalhost yes
+PermitUserEnvironment no
+PubkeyAuthentication yes
+PermitRootLogin no
 MaxAuthTries 4
 EOF
 }
 
 sshd_bin() { command -v sshd 2>/dev/null || { [[ -x /usr/sbin/sshd ]] && echo /usr/sbin/sshd; } || true; }
 
+# Report other drop-ins and main-file lines that could override our values.
+ssh_precedence_check() {
+  local f base keys re
+  re="$(IFS='|'; echo "${SSH_KEYS[*]}")"
+  if [[ -d "$SSH_DIR" ]]; then
+    for f in "$SSH_DIR"/*.conf; do
+      [[ -e "$f" ]] || continue
+      base="$(basename "$f")"
+      [[ "$base" == "$SSH_DROPIN_NAME" ]] && continue
+      keys="$(grep -oiE "^[[:space:]]*(${re})([[:space:]]|=)" "$f" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+      keys="${keys% }"
+      if [[ "$base" < "$SSH_DROPIN_NAME" ]]; then
+        if [[ -n "$keys" ]]; then
+          warn "$base sorts BEFORE $SSH_DROPIN_NAME and sets: $keys. Those values would win; review it before applying."
+        else
+          info "$base sorts before $SSH_DROPIN_NAME but sets none of our keys"
+        fi
+      elif [[ -n "$keys" ]]; then
+        info "$base sets: $keys. $SSH_DROPIN_NAME is read first, so our values win."
+      else
+        info "$base sets none of our keys"
+      fi
+    done
+  fi
+  # Does the main file set one of our keys before the Include line?
+  local first_inc first_key
+  first_inc="$(grep -niE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' "$SSHD_MAIN" | head -n1 | cut -d: -f1)"
+  first_key="$(grep -niE "^[[:space:]]*(${re})([[:space:]]|=)" "$SSHD_MAIN" | head -n1 | cut -d: -f1)"
+  if [[ -n "$first_inc" && -n "$first_key" && "$first_key" -lt "$first_inc" ]]; then
+    warn "$SSHD_MAIN sets one of our keys on line $first_key, before the Include on line $first_inc; that value would win."
+  fi
+  return 0
+}
+
 fix_ssh() {
   say ""
-  say "Fix 2: SSH hardening drop-in /etc/ssh/sshd_config.d/99-stig-hardening.conf"
+  say "Fix 3: SSH hardening drop-in /etc/ssh/sshd_config.d/$SSH_DROPIN_NAME"
   if [[ ! -f "$SSHD_MAIN" ]]; then warn "$SSHD_MAIN not found (SSH server not installed?); skipping."; return; fi
   if ! grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' "$SSHD_MAIN"; then
-    warn "$SSHD_MAIN has no 'Include /etc/ssh/sshd_config.d/*.conf' line, so a drop-in would be ignored. Skipping fix 2."
+    warn "$SSHD_MAIN has no 'Include /etc/ssh/sshd_config.d/*.conf' line, so a drop-in would be ignored. Skipping fix 3."
     return
   fi
-  local tmp; tmp="$(mktemp)"; ssh_dropin_content > "$tmp"
-  if [[ -f "$SSH_DROPIN" ]] && cmp -s "$tmp" "$SSH_DROPIN"; then
+  ssh_precedence_check
+  local tmp old_present=0 in_place=0
+  tmp="$(mktemp)"; ssh_dropin_content > "$tmp"
+  [[ -e "$OLD_SSH_DROPIN" ]] && old_present=1
+  if [[ -f "$SSH_DROPIN" ]] && cmp -s "$tmp" "$SSH_DROPIN"; then in_place=1; fi
+  if [[ $in_place -eq 1 && $old_present -eq 0 ]]; then
     ok "SSH drop-in already in place"; rm -f "$tmp"; return
   fi
   if [[ "$MODE" == "dry-run" ]]; then
-    plan "write $SSH_DROPIN with:"; sed 's/^/                   /' "$tmp"
+    if [[ $in_place -eq 1 ]]; then
+      ok "SSH drop-in already in place"
+    else
+      plan "write $SSH_DROPIN with:"; sed 's/^/                   /' "$tmp"
+    fi
+    [[ $old_present -eq 1 ]] && plan "remove old Phase 1 drop-in $OLD_SSH_DROPIN (backed up first)"
     say "                   then validate with 'sshd -t' and reload ssh (existing sessions stay open)"
     rm -f "$tmp"; return
   fi
-  backup_file "$SSH_DROPIN"
-  mkdir -p "$(dirname "$SSH_DROPIN")"
-  cp "$tmp" "$SSH_DROPIN"; chmod 0644 "$SSH_DROPIN"; rm -f "$tmp"
+  if [[ $in_place -eq 0 ]]; then
+    backup_file "$SSH_DROPIN"
+    mkdir -p "$SSH_DIR"
+    cp "$tmp" "$SSH_DROPIN"; chmod 0644 "$SSH_DROPIN"
+  fi
+  rm -f "$tmp"
+  if [[ $old_present -eq 1 ]]; then
+    backup_file "$OLD_SSH_DROPIN"
+    rm -f "$OLD_SSH_DROPIN"
+    done_ "removed old Phase 1 drop-in $OLD_SSH_DROPIN"
+  fi
   local sb; sb="$(sshd_bin)"
   if [[ -n "$sb" && -z "$ROOT" ]]; then
-    if ! "$sb" -t 2>/tmp/c3-sshd-test.err; then
-      warn "sshd -t rejected the config; rolling back the SSH drop-in."
-      cat /tmp/c3-sshd-test.err
-      if [[ -e "$BACKUP_DIR/$(flat "$SSH_DROPIN")" ]]; then
-        cp -a "$BACKUP_DIR/$(flat "$SSH_DROPIN")" "$SSH_DROPIN"
-      else
-        rm -f "$SSH_DROPIN"
-      fi
+    if ! "$sb" -t 2>"${TMPDIR:-/tmp}/c3-sshd-test.err"; then
+      warn "sshd -t rejected the config; rolling back the SSH drop-in change."
+      cat "${TMPDIR:-/tmp}/c3-sshd-test.err"
+      [[ $in_place -eq 0 ]] && restore_one "$SSH_DROPIN"
+      [[ $old_present -eq 1 ]] && restore_one "$OLD_SSH_DROPIN"
       return
     fi
     if command -v systemctl >/dev/null 2>&1; then
       systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || warn "Could not reload ssh; the change applies on next ssh start."
     fi
   fi
-  done_ "wrote $SSH_DROPIN (validated)"
+  [[ $in_place -eq 0 ]] && done_ "wrote $SSH_DROPIN (validated)"
+  return 0
 }
 
-# ---------- fix 3: permissions ----------
-perm_of() { stat -c '%a %U:%G' "$1" 2>/dev/null; }
-
-fix_perms() {
-  say ""
-  say "Fix 3: permissions on /etc/passwd, /etc/group, /etc/shadow, /etc/gshadow"
-  local -a spec=( "etc/passwd|644|root:root" "etc/group|644|root:root" "etc/shadow|640|root:shadow" "etc/gshadow|640|root:shadow" )
-  local s rel mode owner f cur grp curmode curown
-  for s in "${spec[@]}"; do
-    IFS='|' read -r rel mode owner <<<"$s"
-    f="${ROOT}/${rel}"
-    if [[ ! -e "$f" ]]; then warn "/$rel not found; skipping."; continue; fi
-    grp="${owner#*:}"
-    if [[ "$grp" != "root" ]] && ! getent group "$grp" >/dev/null 2>&1; then owner="root:root"; fi
-    cur="$(perm_of "$f")"
-    curmode="${cur%% *}"; curown="${cur#* }"
-    # compare numerically so 644 and 0644 match
-    if [[ "$((8#$curmode))" == "$((8#$mode))" && "$curown" == "$owner" ]]; then
-      ok "/$rel already $mode $owner"; continue
-    fi
-    if [[ "$MODE" == "dry-run" ]]; then plan "/$rel: $cur -> $mode $owner"; continue; fi
-    mkdir -p "$BACKUP_DIR"
-    printf 'perm /%s %s %s\n' "$rel" "$curmode" "$curown" >> "$BACKUP_DIR/MANIFEST.txt"
-    if chown "$owner" "$f" && chmod "$mode" "$f"; then
-      done_ "/$rel: $cur -> $(perm_of "$f")"
-    else
-      warn "/$rel: could not set $mode $owner (need root?); left as $(perm_of "$f")"
-    fi
-  done
-}
-
-# ---------- fix 5: sysctl ----------
+# ---------- fix 4: sysctl ----------
 sysctl_content() {
   cat <<'EOF'
 # Managed by c3-nessus-stig-hardening-lab: remediation/apply_safe_stig_fixes.sh
 # DISA STIG-aligned kernel hardening. Remove this file and reboot (or reset values) to undo.
-fs.suid_dumpable = 0
-net.ipv4.conf.all.accept_redirects = 0
-net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.tcp_syncookies = 1
+kernel.dmesg_restrict = 1
+kernel.randomize_va_space = 2
 EOF
 }
 
 fix_sysctl() {
   say ""
-  say "Fix 5: kernel hardening drop-in /etc/sysctl.d/99-stig-hardening.conf"
-  local tmp; tmp="$(mktemp)"; sysctl_content > "$tmp"
+  say "Fix 4: kernel hardening drop-in /etc/sysctl.d/99-stig-hardening.conf"
+  local tmp k; tmp="$(mktemp)"; sysctl_content > "$tmp"
   if [[ -f "$SYSCTL_DROPIN" ]] && cmp -s "$tmp" "$SYSCTL_DROPIN"; then
     ok "sysctl drop-in already in place"; rm -f "$tmp"; return
   fi
@@ -254,6 +344,7 @@ fix_sysctl() {
     say "                   then load it with 'sysctl -p $SYSCTL_DROPIN'"
     rm -f "$tmp"; return
   fi
+  for k in "${SYSCTL_KEYS[@]}"; do record_sysctl_runtime "$k"; done
   backup_file "$SYSCTL_DROPIN"
   mkdir -p "$(dirname "$SYSCTL_DROPIN")"
   cp "$tmp" "$SYSCTL_DROPIN"; chmod 0644 "$SYSCTL_DROPIN"; rm -f "$tmp"
@@ -261,6 +352,41 @@ fix_sysctl() {
     sysctl -q -p "$SYSCTL_DROPIN" || warn "sysctl -p reported a problem; values apply on reboot."
   fi
   done_ "wrote $SYSCTL_DROPIN"
+}
+
+# ---------- fix 5: USB storage ----------
+usb_has_install()   { [[ -f "$MODPROBE_CONF" ]] && grep -qE '^[[:space:]]*install[[:space:]]+usb[-_]storage[[:space:]]+/bin/false[[:space:]]*$' "$MODPROBE_CONF"; }
+usb_has_blacklist() { [[ -f "$MODPROBE_CONF" ]] && grep -qE '^[[:space:]]*blacklist[[:space:]]+usb[-_]storage[[:space:]]*$' "$MODPROBE_CONF"; }
+
+fix_usb_storage() {
+  say ""
+  say "Fix 5: disable USB storage driver in /etc/modprobe.d/usb-storage.conf"
+  local need_install=1 need_blacklist=1
+  usb_has_install && need_install=0
+  usb_has_blacklist && need_blacklist=0
+  if [[ $need_install -eq 0 && $need_blacklist -eq 0 ]]; then
+    ok "usb-storage already disabled (install ... /bin/false and blacklist present)"; return
+  fi
+  if [[ "$MODE" == "dry-run" ]]; then
+    [[ $need_install -eq 1 ]] && plan "add to $MODPROBE_CONF: install usb-storage /bin/false"
+    [[ $need_blacklist -eq 1 ]] && plan "add to $MODPROBE_CONF: blacklist usb-storage"
+    return
+  fi
+  backup_file "$MODPROBE_CONF"
+  mkdir -p "$(dirname "$MODPROBE_CONF")"
+  if [[ ! -e "$MODPROBE_CONF" ]]; then
+    printf '# Managed by c3-nessus-stig-hardening-lab: remediation/apply_safe_stig_fixes.sh\n' > "$MODPROBE_CONF"
+  elif [[ -s "$MODPROBE_CONF" && -n "$(tail -c1 "$MODPROBE_CONF")" ]]; then
+    printf '\n' >> "$MODPROBE_CONF"   # file did not end with a newline
+  fi
+  if [[ $need_install -eq 1 ]]; then
+    # comment out a conflicting "install usb-storage /bin/true", if present
+    sed -i -E 's|^([[:space:]]*install[[:space:]]+usb[-_]storage[[:space:]]+/bin/true.*)$|# disabled by c3 stig fix: \1|' "$MODPROBE_CONF"
+    printf 'install usb-storage /bin/false\n' >> "$MODPROBE_CONF"
+  fi
+  [[ $need_blacklist -eq 1 ]] && printf 'blacklist usb-storage\n' >> "$MODPROBE_CONF"
+  chmod 0644 "$MODPROBE_CONF"
+  done_ "updated $MODPROBE_CONF (usb-storage stays disabled on next load; reboot to be sure)"
 }
 
 # ---------- rollback ----------
@@ -272,22 +398,32 @@ do_rollback() {
     exit 1
   fi
   say "Rolling back from $b"
-  local state path a c name
-  while read -r state path a c; do
+  local state path a name target
+  local usb_touched=0
+  # Pass 1: restore or remove files.
+  while read -r state path a _; do
+    target="${ROOT}${path}"
     case "$state" in
       present)
-        name="$(echo "${path#/}" | sed 's#/#__#g')"
-        cp -a "$b/$name" "${ROOT}${path}" && say "  restored $path" ;;
+        name="${path#/}"; name="${name//\//__}"
+        mkdir -p "$(dirname "$target")"
+        cp -a "$b/$name" "$target" && say "  restored $path" ;;
       absent)
-        rm -f "${ROOT}${path}" && say "  removed $path (did not exist before)" ;;
-      perm)
-        chmod "$a" "${ROOT}${path}"; chown "$c" "${ROOT}${path}"; say "  reset $path to $a $c" ;;
+        rm -f "$target" && say "  removed $path (did not exist before)" ;;
     esac
+    [[ "$path" == /etc/modprobe.d/* ]] && usb_touched=1
   done < "$b/MANIFEST.txt"
-  if [[ -z "$ROOT" ]]; then
-    [[ -f "$SYSCTL_DROPIN" ]] && sysctl -q -p "$SYSCTL_DROPIN" 2>/dev/null
-    if command -v systemctl >/dev/null 2>&1; then systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true; fi
+  # Pass 2: put runtime sysctl values back (after files are restored).
+  if [[ -z "$ROOT" ]] && command -v sysctl >/dev/null 2>&1; then
+    while read -r state path a _; do
+      [[ "$state" == "sysctl" ]] || continue
+      sysctl -q -w "$path=$a" && say "  reset runtime $path=$a"
+    done < "$b/MANIFEST.txt"
   fi
+  if [[ -z "$ROOT" ]] && command -v systemctl >/dev/null 2>&1; then
+    systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+  fi
+  [[ $usb_touched -eq 1 ]] && say "  note: modprobe rules apply to future module loads; reboot if usb-storage must be re-enabled now."
   say "Rollback complete. Rescan to confirm."
 }
 
@@ -299,12 +435,12 @@ say "C3 safe STIG fixes - mode: $MODE"
 
 fix_login_defs
 fix_ssh
-fix_perms
 fix_sysctl
+fix_usb_storage
 
 say ""
 if [[ "$MODE" == "apply" ]]; then
-  if [[ -d "$BACKUP_DIR" ]]; then
+  if [[ $BACKED_UP -eq 1 && -d "$BACKUP_DIR" ]]; then
     say "Backups: $BACKUP_DIR"
     say "Undo with: sudo $0 --rollback $BACKUP_DIR"
   fi

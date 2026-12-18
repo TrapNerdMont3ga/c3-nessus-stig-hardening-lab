@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Pipeline tests for parse_arf_to_grc.py and sanitize_evidence.py.
+"""Pipeline tests for parse_arf_to_grc.py, sanitize_evidence.py,
+remediation/apply_safe_stig_fixes.sh and scripts/run_scan.sh datastream selection.
 
 Run from the repo root:
     python3 -m unittest discover -s tests -v
@@ -164,6 +165,300 @@ class SanitizerTests(unittest.TestCase):
         self.sanitize(HTML)
         with open(HTML) as fh:
             self.assertEqual(orig, fh.read())
+
+
+# ---------------------------------------------------------------------------
+# Remediation script and run_scan.sh datastream selection.
+# Everything below uses SYNTHETIC fake roots and fake content directories.
+# ---------------------------------------------------------------------------
+REMEDIATION = os.path.join(REPO, "remediation", "apply_safe_stig_fixes.sh")
+RUN_SCAN = os.path.join(REPO, "scripts", "run_scan.sh")
+
+SSH_DROPIN_LINES = [
+    "ClientAliveInterval 600",
+    "ClientAliveCountMax 1",
+    "PermitEmptyPasswords no",
+    "X11Forwarding no",
+    "X11UseLocalhost yes",
+    "PermitUserEnvironment no",
+    "PubkeyAuthentication yes",
+    "PermitRootLogin no",
+    "MaxAuthTries 4",
+]
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(text)
+
+
+def read_text(path):
+    with open(path) as fh:
+        return fh.read()
+
+
+def snapshot(root):
+    """Map of relative path -> content for every file under root (backups excluded)."""
+    out = {}
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root)
+            if rel.startswith(os.path.join("var", "backups")):
+                continue
+            with open(full, "rb") as fh:
+                out[rel] = fh.read()
+    return out
+
+
+class RemediationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="c3-rem-")
+        self.root = os.path.join(self.tmp, "fakeroot")
+        write(os.path.join(self.root, "etc/login.defs"),
+              "# synthetic login.defs\nPASS_MAX_DAYS\t99999\nPASS_MIN_DAYS\t0\nPASS_MIN_LEN\t15\nUMASK\t\t022\n")
+        write(os.path.join(self.root, "etc/ssh/sshd_config"),
+              "Include /etc/ssh/sshd_config.d/*.conf\nKbdInteractiveAuthentication no\n")
+        write(os.path.join(self.root, "etc/ssh/sshd_config.d/50-cloud-init.conf"),
+              "PasswordAuthentication yes\nX11Forwarding yes\n")
+        write(os.path.join(self.root, "etc/passwd"), "root:x:0:0:root:/root:/bin/bash\n")
+        self.env = dict(os.environ, C3_ROOT=self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def fix(self, *args):
+        return subprocess.run(["bash", REMEDIATION, *args], capture_output=True, text=True, env=self.env)
+
+    def path(self, rel):
+        return os.path.join(self.root, rel)
+
+    def backups(self):
+        base = self.path("var/backups/c3-stig")
+        return sorted(os.path.join(base, d) for d in os.listdir(base)) if os.path.isdir(base) else []
+
+    def test_list_shows_the_five_new_fixes(self):
+        p = self.fix("--list")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for needle in ("PASS_MAX_DAYS 60", "UMASK 077", "00-stig-hardening.conf", "ClientAliveCountMax 1",
+                       "kernel.dmesg_restrict=1", "usb-storage /bin/false"):
+            self.assertIn(needle, p.stdout)
+        self.assertNotIn("gshadow", p.stdout)
+        self.assertNotIn("suid_dumpable", p.stdout)
+
+    def test_default_is_dry_run_and_changes_nothing(self):
+        before = snapshot(self.root)
+        p = self.fix()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("mode: dry-run", p.stdout)
+        self.assertIn("[WOULD CHANGE]", p.stdout)
+        self.assertIn("PASS_MAX_DAYS: '99999' -> '60'", p.stdout)
+        self.assertIn("UMASK: '022' -> '077'", p.stdout)
+        self.assertEqual(before, snapshot(self.root))
+        self.assertEqual(self.backups(), [])
+
+    def test_dry_run_reports_dropin_precedence(self):
+        p = self.fix("--dry-run")
+        self.assertIn("50-cloud-init.conf sets: x11forwarding. 00-stig-hardening.conf is read first", p.stdout.lower())
+
+    def test_apply_writes_all_five_fixes(self):
+        p = self.fix("--apply")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        login = read_text(self.path("etc/login.defs"))
+        self.assertRegex(login, r"(?m)^PASS_MAX_DAYS\t60$")
+        self.assertRegex(login, r"(?m)^PASS_MIN_DAYS\t1$")
+        self.assertRegex(login, r"(?m)^UMASK\t077$")
+        self.assertRegex(login, r"(?m)^PASS_MIN_LEN\t15$")
+        self.assertNotIn("UMASK\t\t022", login)
+
+        dropin = self.path("etc/ssh/sshd_config.d/00-stig-hardening.conf")
+        self.assertTrue(os.path.exists(dropin))
+        self.assertFalse(os.path.exists(self.path("etc/ssh/sshd_config.d/99-stig-hardening.conf")))
+        settings = [l for l in read_text(dropin).splitlines() if l and not l.startswith("#")]
+        self.assertEqual(settings, SSH_DROPIN_LINES)
+        self.assertEqual(oct(os.stat(dropin).st_mode & 0o777), "0o644")
+        # the 00- name sorts before Ubuntu's 50-cloud-init.conf
+        self.assertLess("00-stig-hardening.conf", "50-cloud-init.conf")
+
+        sysctl = read_text(self.path("etc/sysctl.d/99-stig-hardening.conf"))
+        for line in ("net.ipv4.tcp_syncookies = 1", "kernel.dmesg_restrict = 1", "kernel.randomize_va_space = 2"):
+            self.assertIn(line, sysctl)
+        self.assertNotIn("accept_redirects", sysctl)
+        self.assertNotIn("suid_dumpable", sysctl)
+
+        usb = read_text(self.path("etc/modprobe.d/usb-storage.conf"))
+        self.assertRegex(usb, r"(?m)^install usb-storage /bin/false$")
+        self.assertRegex(usb, r"(?m)^blacklist usb-storage$")
+
+        b = self.backups()
+        self.assertEqual(len(b), 1)
+        manifest = read_text(os.path.join(b[0], "MANIFEST.txt"))
+        self.assertIn("present /etc/login.defs", manifest)
+        self.assertIn("absent /etc/ssh/sshd_config.d/00-stig-hardening.conf", manifest)
+        self.assertIn("absent /etc/sysctl.d/99-stig-hardening.conf", manifest)
+        self.assertIn("absent /etc/modprobe.d/usb-storage.conf", manifest)
+        self.assertIn("--rollback", p.stdout)
+
+    def test_apply_does_not_touch_passwd_permissions(self):
+        mode_before = os.stat(self.path("etc/passwd")).st_mode
+        self.fix("--apply")
+        self.assertEqual(mode_before, os.stat(self.path("etc/passwd")).st_mode)
+
+    def test_second_apply_is_idempotent(self):
+        self.fix("--apply")
+        after_first = snapshot(self.root)
+        p = self.fix("--apply")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Changes made: 0", p.stdout)
+        self.assertEqual(after_first, snapshot(self.root))
+
+    def test_rollback_restores_original_state(self):
+        before = snapshot(self.root)
+        self.fix("--apply")
+        self.assertNotEqual(before, snapshot(self.root))
+        p = self.fix("--rollback", self.backups()[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_rollback_without_manifest_fails(self):
+        p = self.fix("--rollback", os.path.join(self.tmp, "nope"))
+        self.assertNotEqual(p.returncode, 0)
+
+    def test_existing_modprobe_lines_are_kept(self):
+        write(self.path("etc/modprobe.d/usb-storage.conf"), "# vendor note\noptions usb-storage delay_use=5\n")
+        self.fix("--apply")
+        usb = read_text(self.path("etc/modprobe.d/usb-storage.conf"))
+        self.assertIn("options usb-storage delay_use=5", usb)
+        self.assertIn("install usb-storage /bin/false", usb)
+        self.assertIn("blacklist usb-storage", usb)
+        self.fix("--rollback", self.backups()[0])
+        self.assertEqual(read_text(self.path("etc/modprobe.d/usb-storage.conf")),
+                         "# vendor note\noptions usb-storage delay_use=5\n")
+
+    def test_old_phase1_dropin_is_removed_and_restored(self):
+        old = self.path("etc/ssh/sshd_config.d/99-stig-hardening.conf")
+        write(old, "ClientAliveCountMax 0\n")
+        self.fix("--apply")
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(self.path("etc/ssh/sshd_config.d/00-stig-hardening.conf")))
+        self.fix("--rollback", self.backups()[0])
+        self.assertEqual(read_text(old), "ClientAliveCountMax 0\n")
+        self.assertFalse(os.path.exists(self.path("etc/ssh/sshd_config.d/00-stig-hardening.conf")))
+
+    def test_warns_when_earlier_dropin_would_win(self):
+        write(self.path("etc/ssh/sshd_config.d/00-aaa-example.conf"), "PermitRootLogin yes\n")
+        p = self.fix("--dry-run")
+        self.assertIn("00-aaa-example.conf sorts BEFORE 00-stig-hardening.conf", p.stdout)
+
+    def test_skips_ssh_when_no_include(self):
+        write(self.path("etc/ssh/sshd_config"), "KbdInteractiveAuthentication no\n")
+        p = self.fix("--apply")
+        self.assertIn("Skipping fix 3", p.stdout)
+        self.assertFalse(os.path.exists(self.path("etc/ssh/sshd_config.d/00-stig-hardening.conf")))
+
+
+DS_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
+<ds:data-stream-collection xmlns:ds="http://scap.nist.gov/schema/scap/source/1.2"
+    xmlns:xccdf="http://checklists.nist.gov/xccdf/1.2" id="scap_org.open-scap_collection_from_xccdf_synthetic">
+  <ds:data-stream id="scap_org.open-scap_datastream_from_xccdf_synthetic" scap-version="1.3" use-case="OTHER">
+    <ds:checklists><ds:component-ref id="cref" xlink:href="#comp" xmlns:xlink="http://www.w3.org/1999/xlink"/></ds:checklists>
+  </ds:data-stream>
+  <ds:component id="comp">
+    <xccdf:Benchmark id="xccdf_org.ssgproject.content_benchmark_SYNTHETIC">
+      <xccdf:status date="2026-01-01">draft</xccdf:status>
+      <xccdf:title>Synthetic benchmark</xccdf:title>
+      <xccdf:version>{version}</xccdf:version>
+    </xccdf:Benchmark>
+  </ds:component>
+</ds:data-stream-collection>
+"""
+
+FAKE_OSCAP = """#!/usr/bin/env bash
+# Synthetic oscap stub for tests. Does not scan anything.
+case "$1" in
+  --version) echo "OpenSCAP command line tool (oscap) 1.3.9"; exit 0 ;;
+  info) echo "xccdf_org.ssgproject.content_profile_stig:Canonical Ubuntu STIG (synthetic)"; exit 0 ;;
+  xccdf)
+    shift
+    arf=""; html=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --results-arf) arf="$2"; shift ;;
+        --report) html="$2"; shift ;;
+      esac
+      shift
+    done
+    echo "<synthetic/>" > "$arf"; echo "<html>synthetic</html>" > "$html"
+    printf 'Title\\tSynthetic rule A\\nRule\\txccdf_org.ssgproject.content_rule_synth_a\\nResult\\tpass\\n'
+    printf 'Title\\tSynthetic rule B\\nRule\\txccdf_org.ssgproject.content_rule_synth_b\\nResult\\tfail\\n'
+    exit 2 ;;
+esac
+exit 0
+"""
+
+
+class RunScanDatastreamTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="c3-scan-")
+        self.bin = os.path.join(self.tmp, "bin")
+        write(os.path.join(self.bin, "oscap"), FAKE_OSCAP)
+        os.chmod(os.path.join(self.bin, "oscap"), 0o755)
+        self.osr = os.path.join(self.tmp, "os-release")
+        write(self.osr, 'ID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04.5 LTS"\n')
+        self.apt = os.path.join(self.tmp, "apt-content")
+        self.local = os.path.join(self.tmp, "local-content")
+        os.makedirs(self.apt)
+        os.makedirs(self.local)
+        self.out = os.path.join(self.tmp, "out")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def scan(self):
+        env = dict(os.environ,
+                   PATH=self.bin + os.pathsep + os.environ.get("PATH", ""),
+                   C3_OS_RELEASE=self.osr,
+                   C3_CONTENT_DIRS=self.apt + ":" + self.local)
+        return subprocess.run(["bash", RUN_SCAN, self.out], capture_output=True, text=True, env=env)
+
+    def test_fails_loudly_when_only_other_os_content_exists(self):
+        write(os.path.join(self.apt, "ssg-ubuntu2204-ds.xml"), DS_TEMPLATE.format(version="0.1.71"))
+        p = self.scan()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no SSG datastream matches this OS", p.stderr)
+        self.assertIn("ssg-ubuntu2404-ds.xml", p.stderr)
+        self.assertIn("Refusing to fall back", p.stderr)
+        self.assertIn("ssg-ubuntu2204-ds.xml", p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "scan-metadata.txt")))
+
+    def test_fails_when_no_content_at_all(self):
+        p = self.scan()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no SSG datastream matches this OS", p.stderr)
+
+    def test_finds_manually_installed_content_in_local_dir(self):
+        write(os.path.join(self.apt, "ssg-ubuntu2204-ds.xml"), DS_TEMPLATE.format(version="0.1.71"))
+        ds = os.path.join(self.local, "ssg-ubuntu2404-ds.xml")
+        write(ds, DS_TEMPLATE.format(version="0.1.83"))
+        p = self.scan()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        meta = read_text(os.path.join(self.out, "scan-metadata.txt"))
+        self.assertIn("datastream=ssg-ubuntu2404-ds.xml", meta)
+        self.assertIn("datastream_path=" + ds, meta)
+        self.assertIn("content_version=0.1.83", meta)
+        self.assertIn("profile=xccdf_org.ssgproject.content_profile_stig", meta)
+        summary = read_text(os.path.join(self.out, "scan-summary.txt"))
+        self.assertIn("Content version: 0.1.83", summary)
+        self.assertIn("pass           1", summary)
+        self.assertIn("fail           1", summary)
+
+    def test_matching_content_in_apt_dir_is_used(self):
+        ds = os.path.join(self.apt, "ssg-ubuntu2404-ds.xml")
+        write(ds, DS_TEMPLATE.format(version="0.1.80"))
+        p = self.scan()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("datastream_path=" + ds, read_text(os.path.join(self.out, "scan-metadata.txt")))
 
 
 if __name__ == "__main__":
