@@ -461,5 +461,104 @@ class RunScanDatastreamTests(unittest.TestCase):
         self.assertIn("datastream_path=" + ds, read_text(os.path.join(self.out, "scan-metadata.txt")))
 
 
+class MainSshdConfigX11Tests(unittest.TestCase):
+    """Round 1 finding: the X11 check reads the main sshd_config, so fix 3 also edits it."""
+
+    MAIN = ("Include /etc/ssh/sshd_config.d/*.conf\n"
+            "#X11Forwarding yes\n"
+            "  # X11Forwarding yes\n"
+            "X11Forwarding yes\n"
+            "PrintMotd no\n")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="c3-x11-")
+        self.root = os.path.join(self.tmp, "fakeroot")
+        write(os.path.join(self.root, "etc/login.defs"), "PASS_MAX_DAYS\t60\nPASS_MIN_DAYS\t1\nUMASK\t077\n")
+        self.main = os.path.join(self.root, "etc/ssh/sshd_config")
+        write(self.main, self.MAIN)
+        self.env = dict(os.environ, C3_ROOT=self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def fix(self, *args):
+        return subprocess.run(["bash", REMEDIATION, *args], capture_output=True, text=True, env=self.env)
+
+    def backups(self):
+        base = os.path.join(self.root, "var/backups/c3-stig")
+        return sorted(os.path.join(base, d) for d in os.listdir(base)) if os.path.isdir(base) else []
+
+    def test_list_mentions_main_file_edit(self):
+        p = self.fix("--list")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("main /etc/ssh/sshd_config", p.stdout)
+        self.assertIn("X11Forwarding yes", p.stdout)
+
+    def test_dry_run_shows_main_file_change_and_changes_nothing(self):
+        before = snapshot(self.root)
+        p = self.fix()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("[WOULD CHANGE] edit", p.stdout)
+        self.assertIn("'X11Forwarding yes' line(s) -> 'X11Forwarding no'", p.stdout)
+        self.assertIn("line 4:X11Forwarding yes", p.stdout)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_apply_changes_active_yes_to_no_and_leaves_comments(self):
+        p = self.fix("--apply")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        text = read_text(self.main)
+        self.assertEqual(text, self.MAIN.replace("\nX11Forwarding yes\n", "\nX11Forwarding no\n"))
+        self.assertIn("#X11Forwarding yes\n", text)
+        self.assertIn("  # X11Forwarding yes\n", text)
+        self.assertNotRegex(text, r"(?m)^X11Forwarding yes$")
+        manifest = read_text(os.path.join(self.backups()[0], "MANIFEST.txt"))
+        self.assertIn("present /etc/ssh/sshd_config", manifest)
+
+    def test_case_and_leading_whitespace_variants(self):
+        write(self.main, "Include /etc/ssh/sshd_config.d/*.conf\n\tx11forwarding YES\n  X11Forwarding yes  # vendor\n")
+        self.fix("--apply")
+        self.assertEqual(read_text(self.main),
+                         "Include /etc/ssh/sshd_config.d/*.conf\n\tx11forwarding no\n  X11Forwarding no  # vendor\n")
+
+    def test_main_file_edited_even_when_dropin_already_in_place(self):
+        # State after round 1 on the VM: drop-in present, main file still says yes.
+        self.fix("--apply")
+        write(self.main, self.MAIN)
+        p = self.fix("--dry-run")
+        self.assertIn("SSH drop-in already in place", p.stdout)
+        self.assertIn("[WOULD CHANGE] edit", p.stdout)
+        p = self.fix("--apply")
+        self.assertIn("Changes made: 1", p.stdout)
+        self.assertRegex(read_text(self.main), r"(?m)^X11Forwarding no$")
+
+    def test_no_active_yes_line_means_no_main_file_change(self):
+        write(self.main, "Include /etc/ssh/sshd_config.d/*.conf\n#X11Forwarding yes\nX11Forwarding no\n")
+        before = read_text(self.main)
+        p = self.fix("--apply")
+        self.assertIn("has no active 'X11Forwarding yes' line", p.stdout)
+        self.assertEqual(before, read_text(self.main))
+        manifest = read_text(os.path.join(self.backups()[0], "MANIFEST.txt"))
+        self.assertNotIn("/etc/ssh/sshd_config\n", manifest)
+
+    def test_second_run_changes_nothing(self):
+        self.fix("--apply")
+        after_first = snapshot(self.root)
+        n_backups = len(self.backups())
+        p = self.fix("--apply")
+        self.assertIn("Changes made: 0", p.stdout)
+        self.assertEqual(after_first, snapshot(self.root))
+        self.assertEqual(n_backups, len(self.backups()))
+
+    def test_rollback_restores_main_file(self):
+        before = snapshot(self.root)
+        self.fix("--apply")
+        self.assertNotEqual(before, snapshot(self.root))
+        p = self.fix("--rollback", self.backups()[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("restored /etc/ssh/sshd_config", p.stdout)
+        self.assertEqual(read_text(self.main), self.MAIN)
+        self.assertEqual(before, snapshot(self.root))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

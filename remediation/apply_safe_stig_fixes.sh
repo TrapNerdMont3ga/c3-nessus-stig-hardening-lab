@@ -28,6 +28,11 @@
 #      used in the Phase 1 draft, so these values win over later drop-ins. The script
 #      lists the other drop-ins and warns if one sorts before ours, or if the main file
 #      sets one of these keys before the Include line.
+#      Plus: in the main /etc/ssh/sshd_config, replace any active
+#      "X11Forwarding yes" line with "X11Forwarding no" (commented lines are left
+#      alone). Round 1 finding (2026-12-19): the 00- drop-in wins at runtime, but the
+#      ComplianceAsCode check for sshd_disable_x11_forwarding reads the main file,
+#      where Ubuntu ships "X11Forwarding yes", so the rule still failed.
 #   4. Kernel hardening drop-in /etc/sysctl.d/99-stig-hardening.conf:
 #      net.ipv4.tcp_syncookies = 1, kernel.dmesg_restrict = 1, kernel.randomize_va_space = 2
 #      Rules: sysctl_net_ipv4_tcp_syncookies, sysctl_kernel_dmesg_restrict,
@@ -44,8 +49,9 @@
 # Lockout safety:
 #   - Nothing here disables password login, public-key login, sudo, or the console.
 #   - PermitRootLogin no only blocks direct ROOT login. Log in as your normal user, then sudo.
-#   - SSH changes go in a drop-in file. sshd is checked with "sshd -t" BEFORE reload;
-#     if the check fails, the drop-in change is rolled back automatically.
+#   - SSH changes go in a drop-in file, plus the main-file X11Forwarding edit.
+#     sshd is checked with "sshd -t" BEFORE reload; if the check fails, the drop-in
+#     change and the main-file edit are both rolled back automatically.
 #   - sshd is reloaded (not restarted), so existing sessions stay open.
 #   - Every edited file is copied to a timestamped backup dir first.
 #   - Re-running is safe: settings that are already correct are left alone.
@@ -84,6 +90,8 @@ list_fixes() {
 3. SSH hardening (/etc/ssh/sshd_config.d/00-stig-hardening.conf): ClientAliveInterval 600,
    ClientAliveCountMax 1, PermitEmptyPasswords no, X11Forwarding no, X11UseLocalhost yes,
    PermitUserEnvironment no, PubkeyAuthentication yes, PermitRootLogin no, MaxAuthTries 4
+   Plus: main /etc/ssh/sshd_config: active "X11Forwarding yes" -> "X11Forwarding no"
+   (the ComplianceAsCode check reads the main file; commented lines are left alone)
    Rules: sshd_set_idle_timeout, sshd_set_keepalive, sshd_disable_empty_passwords,
    sshd_disable_x11_forwarding, sshd_x11_use_localhost, sshd_do_not_permit_user_env,
    sshd_enable_pubkey_auth. NIST AC-12, AC-17, CM-7, SC-10
@@ -231,6 +239,14 @@ MaxAuthTries 4
 EOF
 }
 
+# Active (uncommented) "X11Forwarding yes" lines in the main sshd_config.
+# Leading whitespace and any letter case are allowed; commented lines never match.
+X11_YES_RE='^[[:space:]]*x11forwarding([[:space:]]+|=)yes([[:space:]]*(#.*)?)$'
+
+main_x11_yes_count() {
+  grep -ciE "$X11_YES_RE" "$SSHD_MAIN" 2>/dev/null || true
+}
+
 sshd_bin() { command -v sshd 2>/dev/null || { [[ -x /usr/sbin/sshd ]] && echo /usr/sbin/sshd; } || true; }
 
 # Report other drop-ins and main-file lines that could override our values.
@@ -269,31 +285,57 @@ ssh_precedence_check() {
 
 fix_ssh() {
   say ""
-  say "Fix 3: SSH hardening drop-in /etc/ssh/sshd_config.d/$SSH_DROPIN_NAME"
+  say "Fix 3: SSH hardening drop-in /etc/ssh/sshd_config.d/$SSH_DROPIN_NAME + main sshd_config X11Forwarding"
   if [[ ! -f "$SSHD_MAIN" ]]; then warn "$SSHD_MAIN not found (SSH server not installed?); skipping."; return; fi
+
+  # --- main-file X11Forwarding edit (needed even when the drop-in is already in place) ---
+  local x11_count x11_needed=0
+  x11_count="$(main_x11_yes_count)"; x11_count="${x11_count:-0}"
+  if [[ "$x11_count" -gt 0 ]]; then
+    x11_needed=1
+  else
+    ok "$SSHD_MAIN has no active 'X11Forwarding yes' line"
+  fi
+
+  # --- drop-in ---
+  local include_ok=1
   if ! grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' "$SSHD_MAIN"; then
-    warn "$SSHD_MAIN has no 'Include /etc/ssh/sshd_config.d/*.conf' line, so a drop-in would be ignored. Skipping fix 3."
-    return
+    warn "$SSHD_MAIN has no 'Include /etc/ssh/sshd_config.d/*.conf' line, so a drop-in would be ignored. Skipping fix 3 drop-in."
+    include_ok=0
   fi
-  ssh_precedence_check
-  local tmp old_present=0 in_place=0
+  local tmp old_present=0 in_place=0 dropin_change=0
   tmp="$(mktemp)"; ssh_dropin_content > "$tmp"
-  [[ -e "$OLD_SSH_DROPIN" ]] && old_present=1
-  if [[ -f "$SSH_DROPIN" ]] && cmp -s "$tmp" "$SSH_DROPIN"; then in_place=1; fi
-  if [[ $in_place -eq 1 && $old_present -eq 0 ]]; then
-    ok "SSH drop-in already in place"; rm -f "$tmp"; return
+  if [[ $include_ok -eq 1 ]]; then
+    ssh_precedence_check
+    [[ -e "$OLD_SSH_DROPIN" ]] && old_present=1
+    if [[ -f "$SSH_DROPIN" ]] && cmp -s "$tmp" "$SSH_DROPIN"; then in_place=1; fi
+    [[ $in_place -eq 0 || $old_present -eq 1 ]] && dropin_change=1
   fi
+
+  if [[ $dropin_change -eq 0 && $x11_needed -eq 0 ]]; then
+    [[ $include_ok -eq 1 ]] && ok "SSH drop-in already in place"
+    rm -f "$tmp"; return
+  fi
+
   if [[ "$MODE" == "dry-run" ]]; then
-    if [[ $in_place -eq 1 ]]; then
-      ok "SSH drop-in already in place"
-    else
-      plan "write $SSH_DROPIN with:"; sed 's/^/                   /' "$tmp"
+    if [[ $include_ok -eq 1 ]]; then
+      if [[ $in_place -eq 1 ]]; then
+        ok "SSH drop-in already in place"
+      else
+        plan "write $SSH_DROPIN with:"; sed 's/^/                   /' "$tmp"
+      fi
+      [[ $old_present -eq 1 ]] && plan "remove old Phase 1 drop-in $OLD_SSH_DROPIN (backed up first)"
     fi
-    [[ $old_present -eq 1 ]] && plan "remove old Phase 1 drop-in $OLD_SSH_DROPIN (backed up first)"
+    if [[ $x11_needed -eq 1 ]]; then
+      plan "edit $SSHD_MAIN (backed up first): $x11_count active 'X11Forwarding yes' line(s) -> 'X11Forwarding no':"
+      grep -niE "$X11_YES_RE" "$SSHD_MAIN" | sed 's/^/                   line /'
+    fi
     say "                   then validate with 'sshd -t' and reload ssh (existing sessions stay open)"
     rm -f "$tmp"; return
   fi
-  if [[ $in_place -eq 0 ]]; then
+
+  # --- apply ---
+  if [[ $include_ok -eq 1 && $in_place -eq 0 ]]; then
     backup_file "$SSH_DROPIN"
     mkdir -p "$SSH_DIR"
     cp "$tmp" "$SSH_DROPIN"; chmod 0644 "$SSH_DROPIN"
@@ -304,20 +346,33 @@ fix_ssh() {
     rm -f "$OLD_SSH_DROPIN"
     done_ "removed old Phase 1 drop-in $OLD_SSH_DROPIN"
   fi
+  local main_edited=0
+  if [[ $x11_needed -eq 1 ]]; then
+    backup_file "$SSHD_MAIN"
+    sed -i -E "/^[[:space:]]*#/! s/^([[:space:]]*x11forwarding([[:space:]]+|=))yes([[:space:]]*(#.*)?)$/\1no\3/I" "$SSHD_MAIN"
+    main_edited=1
+  fi
+
   local sb; sb="$(sshd_bin)"
   if [[ -n "$sb" && -z "$ROOT" ]]; then
     if ! "$sb" -t 2>"${TMPDIR:-/tmp}/c3-sshd-test.err"; then
-      warn "sshd -t rejected the config; rolling back the SSH drop-in change."
+      warn "sshd -t rejected the config; rolling back the SSH changes (drop-in and main file)."
       cat "${TMPDIR:-/tmp}/c3-sshd-test.err"
-      [[ $in_place -eq 0 ]] && restore_one "$SSH_DROPIN"
+      [[ $include_ok -eq 1 && $in_place -eq 0 ]] && restore_one "$SSH_DROPIN"
       [[ $old_present -eq 1 ]] && restore_one "$OLD_SSH_DROPIN"
+      [[ $main_edited -eq 1 ]] && restore_one "$SSHD_MAIN"
       return
     fi
     if command -v systemctl >/dev/null 2>&1; then
       systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || warn "Could not reload ssh; the change applies on next ssh start."
     fi
   fi
-  [[ $in_place -eq 0 ]] && done_ "wrote $SSH_DROPIN (validated)"
+  [[ $include_ok -eq 1 && $in_place -eq 0 ]] && done_ "wrote $SSH_DROPIN (validated)"
+  if [[ $main_edited -eq 1 ]]; then
+    local left; left="$(main_x11_yes_count)"; left="${left:-0}"
+    done_ "$SSHD_MAIN: $x11_count active 'X11Forwarding yes' line(s) -> 'X11Forwarding no'"
+    [[ "$left" -gt 0 ]] && warn "$SSHD_MAIN still has $left active 'X11Forwarding yes' line(s); review it."
+  fi
   return 0
 }
 

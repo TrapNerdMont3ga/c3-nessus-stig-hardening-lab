@@ -147,6 +147,10 @@ to confirm the effective values (`sudo sshd -T | grep -Ei 'clientalive|x11|permi
 The Phase 1 draft also changed permissions on `/etc/passwd`, `/etc/group`, `/etc/shadow` and `/etc/gshadow`.
 That fix was dropped because those rules already passed in the baseline.
 
+**Main-file X11Forwarding edit (added after round 1):** fix 3 also backs up `/etc/ssh/sshd_config` and changes
+any active `X11Forwarding yes` line there to `X11Forwarding no`. Commented lines are left alone. See
+"Round 1 finding" below.
+
 Lockout safety: nothing disables your normal login, sudo or the VM console. `PermitRootLogin no` only blocks logging in **as root** over SSH. Keep a second terminal open, and confirm you can still log in as your normal user before closing it. The script checks the SSH config with `sshd -t` and rolls the SSH change back if the check fails.
 
 The script prints a backup folder such as `/var/backups/c3-stig/20261217-153000`. To undo everything:
@@ -265,6 +269,18 @@ The baseline is done. No fixes have been applied yet. Do these steps in order:
 
 Expected: the 14 rules listed in the Step 5 table move from fail to pass (65 fails down to about 51), unless a
 rule depends on something else, such as a loaded usb-storage module (reboot, then rescan).
+
+## Round 1 finding
+
+- **Expected 14 rules to flip; 13 did.** `sshd_disable_x11_forwarding` still failed.
+- **Why:** the ComplianceAsCode check reads the configuration files, not the settings sshd actually uses
+  (which `sudo sshd -T` shows). Ubuntu ships `X11Forwarding yes` in the main `/etc/ssh/sshd_config`. The
+  `00-stig-hardening.conf` drop-in wins at runtime, but the check still saw the `yes` in the main file.
+- **Fix:** fix 3 now also edits the main `sshd_config`: it backs the file up, then changes any active
+  `X11Forwarding yes` line to `X11Forwarding no`. Commented lines are left alone. The edit is covered by the
+  same `sshd -t` check, and `--rollback` restores the main file.
+- **Counts:** baseline 56 pass / 65 fail. After round 1: 69 pass / 52 fail (scan 2026-12-19 17:42 UTC).
+- **Status:** the rescan after the main-file fix is still pending.
 
 ## Deferred to POA&M
 
