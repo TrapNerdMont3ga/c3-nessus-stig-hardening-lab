@@ -76,8 +76,8 @@ Limit: only the summary and metadata text files were provided for review, not th
 | auditd + AIDE (and related logging / file integrity rules) | 12 | Larger change; next round |
 | chrony vs systemd-timesyncd | 2 | Service swap; needs a separate check |
 | Login and SSH banners | 3 | Need approved banner text |
-| Session limits and locking (other) | 4 | Not in a deferred group by name; pointed here as the closest theme. Needs Lamont's decision |
-| Package maintenance (other) | 1 | Not in a deferred group by name. Needs Lamont's decision |
+| Session limits and locking (other) | 4 | Not in a deferred group by name; pointed here as the closest theme. Owner decision 2026-12-19: remediate in round 2, not accepted risk |
+| Package maintenance (other) | 1 | Not in a deferred group by name. Owner decision 2026-12-19: remediate in round 2, not accepted risk |
 | **Total** | **51** | |
 
 ### FIPS mode (1)
@@ -186,7 +186,7 @@ Limit: only the summary and metadata text files were provided for review, not th
 |---|---|---|---|
 | `clean_components_post_updating` | Ensure apt_get Removes Previous Package Versions | low | UBTU-24-700320 |
 
-The "other" themes hold remaining fails that the deferred list does not name. They are grouped by closest topic and are not yet assigned a decision.
+The "other" themes hold remaining fails that the deferred list does not name. They are grouped by closest topic. Owner decision 2026-12-19: remediate in round 2, not accepted risk (milestone "Round 2 (TBD)", status Open).
 
 ## Learning legend
 

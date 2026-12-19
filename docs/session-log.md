@@ -77,7 +77,8 @@ Pass rate on applicable, checked rules: 56 / 121 = 46.3%.
   at runtime, but the check still saw `yes` in the main file.
 - Script fix: fix 3 now also backs up the main `sshd_config` and changes active `X11Forwarding yes` to `no`
   (commit `5244c08`).
-- On the VM, the main-file change was made by hand with 6 manual steps (backup, sed, `sshd -t`, reload), not with the script.
+- On the VM, Lamont did the main-file X11Forwarding fix by hand with 6 manual steps (backup, sed, `sshd -t`, reload),
+  not with the updated script from commit `5244c08`.
 
 ### Round 1b rescan
 - 2026-12-19 19:07:16 UTC (2:07 PM ET): 70 pass / 51 fail / 0 error / 115 not applicable / 4 not checked.
@@ -85,12 +86,16 @@ Pass rate on applicable, checked rules: 56 / 121 = 46.3%.
 - No rule went from pass to fail in any scan.
 - Lesson: verify both `sshd -T` and the config files.
 
+### Snapshots (user-reported)
+- `hardened-round1`: taken after the round 1 apply and rescan (user-reported).
+- `hardened-round1b`: taken after the X11Forwarding fix and the round 1b rescan (user-reported).
+
 ### Evidence
 - Sanitized summaries and metadata are in `evidence/before/`, `evidence/after/round1/` and `evidence/after/round1b/`.
 - Comparison: `evidence/comparison.md`. Mapping and POA&M: `grc/`.
 - Raw scan files stay out of git.
 
 ### Next session
-1. Review the POA&M open items and decide on the "other" groups (session limits and locking, package maintenance).
-2. Plan round 2 for the deferred groups.
+1. Owner decision 2026-12-19: the 5 leftover fails in the "other" groups (session limits and locking, package maintenance) are remediated in round 2, not accepted risk.
+2. Plan round 2 for the deferred groups and the 5 leftover fails.
 3. Review everything before any push.
