@@ -1,11 +1,14 @@
 # Evidence
 
-**Status:** Draft. Empty until the Mac VM scans are done.
+**Status:** Draft. Holds sanitized baseline, round 1 and round 1b summaries and metadata from the Mac VM.
 
 ## Rule: only sanitized Mac VM evidence goes here
 
 - `before/` holds the **baseline** scan from Lamont's Mac VM: ARF XML, HTML report, summary.
-- `after/` holds the **rescan** after the 5 safe STIG fixes, from the same VM.
+- `after/round1/` holds the **round 1 rescan** after the 5 safe STIG fixes, from the same VM.
+- `after/round1b/` holds the **round 1b rescan** after the main-file X11Forwarding fix.
+- `comparison.md` compares the three scans.
+- Only summary and metadata text files were provided for these scans; no ARF XML or HTML report is stored here.
 - **Rehearsal output never goes here.** Rehearsals on the build box stay in `_rehearsal/`, which git ignores.
 - Test fixtures in `tests/fixtures/` are synthetic and are labeled that way. They are not evidence.
 

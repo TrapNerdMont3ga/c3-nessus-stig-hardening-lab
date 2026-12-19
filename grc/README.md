@@ -1,8 +1,8 @@
 # GRC outputs
 
-**Status:** Draft. **Pending Mac VM scan.**
+**Status:** Draft. Filled from the sanitized Mac VM round 1 evidence (2026-12-19).
 
-Both CSV files below hold **headers only** on purpose. They contain no scan results yet, and no results will be
+Update 2026-12-19: both CSV files are now filled from the sanitized summary files. Only the 14 round 1 rules have result columns, because the summaries list failed rules only; the POA&M also lists the remaining failures grouped by theme. Original note from Phase 1: both CSV files held **headers only** on purpose. They contain no scan results yet, and no results will be
 invented. They get filled from Lamont's sanitized Mac VM scans:
 
 ```bash

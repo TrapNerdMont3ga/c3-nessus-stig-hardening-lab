@@ -1,0 +1,15 @@
+scan_date_local=2026-12-18 19:22:40 UTC
+os=Ubuntu 24.04.5 LTS
+kernel=6.8.0-155-generic
+arch=aarch64
+oscap=OpenSCAP command line tool (oscap) 1.3.9
+datastream=ssg-ubuntu2404-ds.xml
+ssg_package=ssg-base 0.1.71-1ssg-debderived 0.1.71-1
+profile=xccdf_org.ssgproject.content_profile_stig
+oscap_exit_code=2
+# Note (added 2026-12-19 when this sanitized copy was prepared; not part of the scan output):
+# content_version=0.1.83 (ssg-ubuntu2404-ds.xml from ComplianceAsCode v0.1.83, installed by hand
+#   in /usr/local/share/xml/scap/ssg/content; same datastream as the round 1 and round 1b scans,
+#   whose metadata records content_version=0.1.83 read from the datastream itself).
+# ssg_package above is the apt package version only (0.1.71) and is NOT the content version used.
+# This baseline scan predates the run_scan.sh change that records datastream_path and content_version.

@@ -20,20 +20,33 @@ Nessus Essentials may be added later as a second scanner. It needs a free Tenabl
 
 ## System Boundary
 
-> Fill this in from the real Mac VM scans. Leave "TBD" until then. Do not guess.
+> Filled from the real Mac VM scans. No usernames, IP addresses, MAC addresses or hostnames are recorded here.
 
 | Item | Value |
 |---|---|
-| Environment | Lamont's Mac, local Linux VM (rehearsal on the build box is **not** evidence) |
-| VM tool | TBD (UTM or VirtualBox, plus version) |
-| Guest OS | TBD (Ubuntu 22.04 LTS or 24.04 LTS, plus `uname -r`) |
-| Scanner | OpenSCAP (`oscap --version`): TBD |
-| SCAP content | SCAP Security Guide datastream and version (e.g. `ssg-ubuntu2204-ds.xml`): TBD |
-| Profile | TBD (e.g. `xccdf_org.ssgproject.content_profile_stig`) |
-| Baseline scan date | TBD |
-| Rescan date | TBD |
+| Environment | Local Linux VM on an Apple-silicon Mac host (rehearsal on the build box is **not** evidence) |
+| VM tool | UTM (QEMU 10.0), ARM virtual machine |
+| Guest OS | Ubuntu 24.04.5 LTS, arm64, kernel 6.8.0-155 |
+| Scanner | OpenSCAP (`oscap`) 1.3.9 |
+| SCAP content | `ssg-ubuntu2404-ds.xml`, ComplianceAsCode content 0.1.83 (installed by hand; the apt package version 0.1.71 is not the content version) |
+| Profile | Canonical Ubuntu 24.04 STIG V1R6 (`xccdf_org.ssgproject.content_profile_stig`) |
+| Baseline scan date | 2026-12-18 (UTC) |
+| Round 1 rescan date | 2026-12-19 (UTC) |
+| Round 1b rescan date | 2026-12-19 (UTC) |
 | In scope | The single Ubuntu VM: OS configuration checked by the STIG profile |
-| Out of scope | The macOS host, other VMs, networks, AWS, Nessus (until added) |
+| Out of scope | The Apple-silicon Mac host, other VMs, networks, AWS, Nessus (until added) |
+
+## Results summary (Round 1)
+
+| Scan | Date (UTC) | pass | fail |
+|---|---|---|---|
+| Baseline | 2026-12-18 | 56 | 65 |
+| Round 1 (5 safe fixes) | 2026-12-19 | 69 | 52 |
+| Round 1b (main-file X11Forwarding fix) | 2026-12-19 | 70 | 51 |
+
+Round 1 closed **14 of 14** targeted rules (13 in round 1, X11Forwarding in round 1b). No rule went from pass to fail.
+51 findings remain and are tracked in the POA&M. Details: [evidence/comparison.md](evidence/comparison.md),
+mapping: [grc/nist-800-53-mapping.csv](grc/nist-800-53-mapping.csv), POA&M: [grc/poam.csv](grc/poam.csv).
 
 ## Evidence rule
 
@@ -51,9 +64,10 @@ IP addresses, MAC addresses and custom hostnames are removed with `scripts/sanit
 | [scripts/parse_arf_to_grc.py](scripts/parse_arf_to_grc.py) | Turns before/after scan XML into the NIST mapping, the POA&M and a delta summary |
 | [scripts/sanitize_evidence.py](scripts/sanitize_evidence.py) | Redacts usernames, IPs, MACs and hostnames; `--verify` fails if any remain |
 | [remediation/apply_safe_stig_fixes.sh](remediation/apply_safe_stig_fixes.sh) | 5 safe, reversible STIG fixes; dry run by default; `--apply`; `--rollback` |
-| [evidence/before/](evidence/before/), [evidence/after/](evidence/after/) | Sanitized Mac VM scan evidence |
-| [grc/nist-800-53-mapping.csv](grc/nist-800-53-mapping.csv) | Rule-to-control mapping (pending Mac VM scan) |
-| [grc/poam.csv](grc/poam.csv) | POA&M (pending Mac VM scan) |
+| [evidence/before/](evidence/before/), [evidence/after/](evidence/after/) | Sanitized Mac VM scan evidence (baseline; round 1 and round 1b in `after/round1/` and `after/round1b/`) |
+| [evidence/comparison.md](evidence/comparison.md) | Baseline vs round 1 vs round 1b comparison, flipped rules, regression check, remaining fails by theme |
+| [grc/nist-800-53-mapping.csv](grc/nist-800-53-mapping.csv) | Rule-to-control mapping for the 14 round 1 rules, plus RA-5, CM-6, SI-2 process rows |
+| [grc/poam.csv](grc/poam.csv) | POA&M: closed round 1 items and open items for the remaining fails |
 | [tests/test_pipeline.py](tests/test_pipeline.py) | Unit tests for the parser and sanitizer on synthetic fixtures |
 | `_rehearsal/` | Git-ignored rehearsal output. Never published |
 

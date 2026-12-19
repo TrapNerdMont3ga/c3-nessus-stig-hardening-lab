@@ -8,6 +8,7 @@ Run from the repo root:
 All fixtures in tests/fixtures/ are SYNTHETIC. They are not real scan results.
 """
 import csv
+import re
 import os
 import shutil
 import subprocess
@@ -558,6 +559,86 @@ class MainSshdConfigX11Tests(unittest.TestCase):
         self.assertIn("restored /etc/ssh/sshd_config", p.stdout)
         self.assertEqual(read_text(self.main), self.MAIN)
         self.assertEqual(before, snapshot(self.root))
+
+
+def _fails(path):
+    out = {}
+    with open(path) as fh:
+        for line in fh:
+            m = re.match(r"\s+xccdf_org\.ssgproject\.content_rule_(\S+)\s+\|\s+(.*)", line)
+            if m:
+                out[m.group(1)] = m.group(2).strip()
+    return out
+
+
+def _counts(path):
+    out = {}
+    with open(path) as fh:
+        for line in fh:
+            m = re.match(r"\s+(pass|fail|error|unknown|notapplicable|notchecked)\s+(\d+)", line)
+            if m:
+                out[m.group(1)] = int(m.group(2))
+    return out
+
+
+class Round1EvidenceTests(unittest.TestCase):
+    """Checks on the sanitized round 1 evidence committed in evidence/ and grc/."""
+
+    BEFORE = os.path.join(REPO, "evidence", "before", "scan-summary.txt")
+    R1 = os.path.join(REPO, "evidence", "after", "round1", "scan-summary.txt")
+    R1B = os.path.join(REPO, "evidence", "after", "round1b", "scan-summary.txt")
+
+    def test_sanitized_evidence_passes_verify(self):
+        files = [os.path.join(REPO, "evidence", d, f)
+                 for d in ("before", os.path.join("after", "round1"), os.path.join("after", "round1b"))
+                 for f in ("scan-summary.txt", "scan-metadata.txt")]
+        for f in files:
+            self.assertTrue(os.path.exists(f), f)
+        p = run(SANITIZER, "--verify", *files, "--no-current-user")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("6/6 clean", p.stdout)
+
+    def test_evidence_has_no_identifying_patterns(self):
+        root = os.path.join(REPO, "evidence")
+        for dirpath, _d, files in os.walk(root):
+            for name in files:
+                with open(os.path.join(dirpath, name), errors="replace") as fh:
+                    text = fh.read()
+                self.assertNotRegex(text, r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", name)
+                self.assertNotRegex(text, r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}", name)
+                self.assertNotIn("/home/", text, name)
+                self.assertNotIn("/Users/", text, name)
+                self.assertNotRegex(text, r"(?i)machine-id", name)
+
+    def test_counts_match_expected_results(self):
+        self.assertEqual((_counts(self.BEFORE)["pass"], _counts(self.BEFORE)["fail"]), (56, 65))
+        self.assertEqual((_counts(self.R1)["pass"], _counts(self.R1)["fail"]), (69, 52))
+        c = _counts(self.R1B)
+        self.assertEqual((c["pass"], c["fail"], c["error"], c["notapplicable"], c["notchecked"]), (70, 51, 0, 115, 4))
+
+    def test_fourteen_targeted_rules_flipped_and_no_regressions(self):
+        b, a, c = _fails(self.BEFORE), _fails(self.R1), _fails(self.R1B)
+        self.assertEqual((len(b), len(a), len(c)), (65, 52, 51))
+        self.assertEqual(len(set(b) - set(a)), 13)
+        self.assertIn("sshd_disable_x11_forwarding", a)
+        self.assertEqual(set(a) - set(c), {"sshd_disable_x11_forwarding"})
+        self.assertEqual(len(set(b) - set(c)), 14)
+        # a regression would show up as a failed rule in a later scan that was not failing earlier
+        self.assertEqual(set(a) - set(b), set())
+        self.assertEqual(set(c) - set(a), set())
+
+    def test_baseline_metadata_notes_content_version(self):
+        with open(os.path.join(REPO, "evidence", "before", "scan-metadata.txt")) as fh:
+            text = fh.read()
+        self.assertIn("content_version=0.1.83", text)
+
+    def test_poam_open_findings_equal_remaining_fails(self):
+        rows = read_csv(os.path.join(REPO, "grc", "poam.csv"))
+        open_rules = [r for row in rows if row["status"] == "Open" for r in row["rule_ids"].split(";") if r]
+        self.assertEqual(len(open_rules), len(set(open_rules)))
+        self.assertEqual(set(open_rules), set(_fails(self.R1B)))
+        closed = [r for row in rows if row["status"] == "Closed" for r in row["rule_ids"].split(";") if r]
+        self.assertEqual(len(set(closed)), 14)
 
 
 if __name__ == "__main__":

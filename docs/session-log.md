@@ -59,3 +59,38 @@ Pass rate on applicable, checked rules: 56 / 121 = 46.3%.
 2. Dry run, then `--apply` (snapshot first).
 3. Rescan into `~/c3-raw/after`, compare, sanitize, update POA&M.
 4. Review everything before any push.
+
+## Session 2 - 2026-12-19 (ET)
+
+### Round 1 apply and rescan
+| Step | Result |
+|---|---|
+| Dry run, then `sudo ./remediation/apply_safe_stig_fixes.sh --apply` (5 safe fixes) | Done |
+| Rescan into the round 1 after folder, 2026-12-19 17:42 UTC (12:42 PM ET) | 69 pass / 52 fail |
+
+- 13 of the 14 targeted rules flipped fail -> pass.
+- `sshd_disable_x11_forwarding` still failed.
+
+### X11Forwarding finding
+- Cause: the ComplianceAsCode check reads the configuration files, not the effective configuration (`sshd -T`).
+  Ubuntu ships `X11Forwarding yes` in the main `/etc/ssh/sshd_config`. The `00-stig-hardening.conf` drop-in wins
+  at runtime, but the check still saw `yes` in the main file.
+- Script fix: fix 3 now also backs up the main `sshd_config` and changes active `X11Forwarding yes` to `no`
+  (commit `5244c08`).
+- On the VM, the main-file change was made by hand with 6 manual steps (backup, sed, `sshd -t`, reload), not with the script.
+
+### Round 1b rescan
+- 2026-12-19 19:07:16 UTC (2:07 PM ET): 70 pass / 51 fail / 0 error / 115 not applicable / 4 not checked.
+- `sshd_disable_x11_forwarding` now passes. **Round 1 closed at 14 of 14.**
+- No rule went from pass to fail in any scan.
+- Lesson: verify both `sshd -T` and the config files.
+
+### Evidence
+- Sanitized summaries and metadata are in `evidence/before/`, `evidence/after/round1/` and `evidence/after/round1b/`.
+- Comparison: `evidence/comparison.md`. Mapping and POA&M: `grc/`.
+- Raw scan files stay out of git.
+
+### Next session
+1. Review the POA&M open items and decide on the "other" groups (session limits and locking, package maintenance).
+2. Plan round 2 for the deferred groups.
+3. Review everything before any push.

@@ -1,6 +1,6 @@
 # Runbook: C3 Nessus/STIG lab on Lamont's Mac VM
 
-**Status:** Draft (Phase 1). Baseline scan done on the Mac VM 2026-12-18 UTC; fixes not applied yet.
+**Status:** Draft (Phase 1). Round 1 closed at 14 of 14 targeted rules (rescans 2026-12-19 UTC).
 **Owner:** Lamont
 **Cost:** $0. UTM or VirtualBox, Ubuntu, OpenSCAP and SCAP Security Guide are all free.
 
@@ -22,7 +22,8 @@ Every command below is meant to be copied into the **Ubuntu VM's terminal**, unl
 | Profile | `xccdf_org.ssgproject.content_profile_stig` (Canonical Ubuntu 24.04 STIG V1R6) |
 | Baseline scan date | 2026-12-18 (UTC) |
 | Baseline results | 56 pass, 65 fail, 0 error, 0 unknown, 115 not applicable, 4 not checked |
-| Rescan date | TBD (after the safe fixes) |
+| Round 1 rescan date | 2026-12-19 (UTC) |
+| Round 1b rescan date | 2026-12-19 (UTC), after the main-file X11Forwarding fix |
 | In scope | The single Ubuntu VM: OS configuration checked by the STIG profile |
 | Out of scope | The macOS host, other VMs, networks, AWS, Nessus (until added) |
 Take a **VM snapshot** before Step 5 so you can roll back the whole VM if anything looks wrong.
@@ -280,7 +281,9 @@ rule depends on something else, such as a loaded usb-storage module (reboot, the
   `X11Forwarding yes` line to `X11Forwarding no`. Commented lines are left alone. The edit is covered by the
   same `sshd -t` check, and `--rollback` restores the main file.
 - **Counts:** baseline 56 pass / 65 fail. After round 1: 69 pass / 52 fail (scan 2026-12-19 17:42 UTC).
-- **Status:** the rescan after the main-file fix is still pending.
+- **Status:** done. The post-fix rescan (round 1b, 2026-12-19 19:07 UTC) shows `sshd_disable_x11_forwarding` passing:
+  70 pass / 51 fail. Round 1 closed at 14 of 14. The main-file change on the VM was made by hand (backup, sed,
+  `sshd -t`, reload); the script now makes the same edit. See [evidence/comparison.md](../evidence/comparison.md).
 
 ## Deferred to POA&M
 
