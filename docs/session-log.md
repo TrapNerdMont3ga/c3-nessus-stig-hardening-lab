@@ -25,7 +25,7 @@ Raw files stay in `~/c3-raw/` on the VM and out of git.
 | Installer would not boot | Bad / wrong-version ISO files | Re-downloaded official 24.04.5 live-server arm64 ISO |
 | No display output | Display device missing / not active | Added display device (virtio-gpu) |
 | No `ssg-ubuntu2404-ds.xml` in apt content | Ubuntu's `ssg-debderived` 0.1.71 only ships up to 22.04 content; scan script would have silently fallen back to 22.04 rules | Installed `ssg-ubuntu2404-ds.xml` from ComplianceAsCode v0.1.83 (released 2026-11-27), SHA-512 verified, into `/usr/local/share/xml/scap/ssg/content/` |
-| `run_scan.sh` picked profile `..._stig:Canonical` | oscap 1.3.9 prints profiles as `id:title` | Line 74 now uses `cut -d: -f1` (commit `ea86136`) |
+| `run_scan.sh` picked profile `..._stig:Canonical` | oscap 1.3.9 prints profiles as `id:title` | Line 74 now uses `cut -d: -f1` (commit `678dab5`) |
 
 ### Baseline scan (before)
 - Benchmark: Canonical Ubuntu 24.04 LTS STIG V1R6 (`xccdf_org.ssgproject.content_profile_stig`)
@@ -76,9 +76,9 @@ Pass rate on applicable, checked rules: 56 / 121 = 46.3%.
   Ubuntu ships `X11Forwarding yes` in the main `/etc/ssh/sshd_config`. The `00-stig-hardening.conf` drop-in wins
   at runtime, but the check still saw `yes` in the main file.
 - Script fix: fix 3 now also backs up the main `sshd_config` and changes active `X11Forwarding yes` to `no`
-  (commit `5244c08`).
+  (commit `065befa`).
 - On the VM, Lamont did the main-file X11Forwarding fix by hand with 6 manual steps (backup, sed, `sshd -t`, reload),
-  not with the updated script from commit `5244c08`.
+  not with the updated script from commit `065befa`.
 
 ### Round 1b rescan
 - 2026-12-19 19:07:16 UTC (2:07 PM ET): 70 pass / 51 fail / 0 error / 115 not applicable / 4 not checked.
